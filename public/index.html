@@ -51,7 +51,7 @@ h4{margin:.4rem 0 .2rem}.m ul{margin:.2rem 0;padding-left:1.2rem}.m p{margin:.2r
 @media print{@page{size:landscape;margin:0}body{padding:0!important}body>*:not(#print){display:none!important}#print{display:block}.pslide{position:relative;height:100vh;padding:12vh 10vw;page-break-after:always;border:12px solid #0a66c2;box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact;color:#111;background:#fff;font-family:Arial,sans-serif}.pslide h1{font-size:44px;color:#0a66c2}.pslide p{font-size:28px;white-space:pre-wrap}.pslide small{position:absolute;bottom:4vh;right:5vw;font-size:16px}}
 </style>
 <header><img src="/icon-192.png" alt="" width="34" height="34"><b>Linkora</b><span class="sp"></span><span id="li"></span><button id="bell" class="ghost" hidden>🔔 <span id="nc">0</span></button><button id="out" class="ghost" hidden>Sign out</button></header><div id="npanel" hidden></div>
-<section id="auth" hidden><h2>Sign in or create an account</h2><input id="em" type="email" placeholder="Email" autocomplete="email"><input id="pw" type="password" placeholder="Password (8 or more characters)" autocomplete="current-password"><input id="orgn" placeholder="Organisation name (only when starting a new organisation)"><input id="inv" placeholder="Invite code (new accounts only)"><button id="login">Sign in</button><button id="signup" class="alt">Create account</button><details><summary>Forgot password?</summary><p class="tips">Type your email above, then your recovery key and a new password.</p><input id="rk" placeholder="Recovery key (ABCDE-12345-...)" autocomplete="off"><input id="npw" type="password" placeholder="New password (8 or more characters)" autocomplete="new-password"><button id="reset" class="alt">Reset password</button></details></section>
+<section id="auth" hidden><h2>Sign in or create an account</h2><input id="em" type="email" placeholder="Email" autocomplete="email"><input id="pw" type="password" placeholder="Password (8 or more characters)" autocomplete="current-password"><input id="orgn" placeholder="Organisation name (only when starting a new organisation)"><button id="login">Sign in</button><button id="signup" class="alt">Create account</button><details><summary>Forgot password?</summary><p class="tips">Type your email above, then your recovery key and a new password.</p><input id="rk" placeholder="Recovery key (ABCDE-12345-...)" autocomplete="off"><input id="npw" type="password" placeholder="New password (8 or more characters)" autocomplete="new-password"><button id="reset" class="alt">Reset password</button></details></section>
 <main id="app" hidden><div id="recov" hidden></div><div id="stats"></div>
 
 <section data-page="studio"><h2>Write posts</h2>
@@ -203,7 +203,14 @@ const showRecov=k=>{const r=$('recov');r.hidden=false;r.textContent='';const t=d
 async function boot(){try{await load(true);$('auth').hidden=true;$('app').hidden=false;$('out').hidden=false;go();act();$('chat').textContent='';(await api('/api/strategist')).chat.forEach(m=>say(m.role,m.text))}catch{}}
 const cred=()=>({email:$('em').value,password:$('pw').value});
 run($('login'),async()=>{await api('/auth/login','POST',cred());await boot()});
-run($('signup'),async()=>{const j=await api('/auth/signup','POST',{...cred(),invite:$('inv').value,org:$('orgn').value});await boot();if(j.recovery)showRecov(j.recovery)},'Account created');
+run($('signup'),async()=>{
+  const j=await api('/auth/signup','POST',{
+    ...cred(),
+    org:$('orgn').value
+  });
+  await boot();
+  if(j.recovery)showRecov(j.recovery);
+},'Account created');
 run($('reset'),async()=>{const j=await api('/auth/reset','POST',{email:$('em').value,recovery:$('rk').value,password:$('npw').value});await boot();showRecov(j.recovery)},'Password changed');
 run($('out'),async()=>{await api('/auth/logout','POST');location.reload()});
 run($('del'),async()=>{if(!confirm('Delete your account and all your data? This cannot be undone.'))return;await api('/api/account','DELETE');location.reload()});

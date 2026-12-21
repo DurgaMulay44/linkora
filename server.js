@@ -1,11 +1,10 @@
 const express = require('express'), fs = require('fs'), crypto = require('crypto');
 try { process.loadEnvFile(); } catch {}
 const E = process.env, BASE = E.BASE_URL || 'http://localhost:3000', DB = E.DATA_FILE || 'data.json';
-if (!E.APP_SECRET || !E.INVITE_CODE) { console.error('Set APP_SECRET and INVITE_CODE in .env'); process.exit(1); }
+if (!E.APP_SECRET) { console.error('Set APP_SECRET in .env'); process.exit(1); }
 
 const db = fs.existsSync(DB) ? JSON.parse(fs.readFileSync(DB)) : {};
 db.users ??= {}; db.sessions ??= {}; db.used ??= {};
-const CODES = (E.INVITE_CODES || '').split(',').map(c => c.trim()).filter(Boolean); // one-time invite codes
 const save = () => { fs.writeFileSync(DB + '.tmp', JSON.stringify(db, null, 2)); fs.renameSync(DB + '.tmp', DB); }; // atomic
 const log = (u, action, id) => u.audit.push({ action, id, at: new Date().toISOString() });
 const sha = v => crypto.createHash('sha256').update(String(v ?? '')).digest();
@@ -43,22 +42,58 @@ const guard = (req, res) => { const f = fails[req.ip] ||= { n: 0, until: 0 };
 const bad = (f, res, msg, code = 401) => { if (++f.n >= 10) { f.until = Date.now() + 5 * 60e3; f.n = 0; } res.status(code).json({ error: msg }); };
 const start = (res, uid) => { const t = crypto.randomBytes(32).toString('hex'); db.sessions[sid(t)] = { uid, exp: Date.now() + 7 * 864e5 }; save();
   res.set('Set-Cookie', `sid=${t}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800${BASE.startsWith('https') ? '; Secure' : ''}`); };
-app.post('/auth/signup', (req, res) => { const f = guard(req, res); if (!f) return;
-  const em = String(req.body.email || '').trim().toLowerCase(), pw = String(req.body.password || '');
-  const inv = String(req.body.invite || '').trim(), one = CODES.find(c => same(c, inv));
-  const oi = Object.entries(db.orgs).flatMap(([oid, o]) => Object.entries(o.invites || {}).filter(([c, v]) => !v.used && same(c, inv)).map(([c, v]) => [oid, c, v]))[0];
-  if (!same(inv, E.INVITE_CODE) && !(one && !db.used[one]) && !oi) return bad(f, res, 'Wrong or already used invite code', 403);
-  if (!/^\S+@\S+\.\S+$/.test(em) || pw.length < 8) return bad(f, res, 'Use a valid email and a password of 8 or more characters', 400);
-  if (Object.values(db.users).some(u => u.email === em)) return bad(f, res, 'That email is already registered', 409);
-  const id = crypto.randomUUID(), salt = crypto.randomBytes(16).toString('hex');
+// SIGNUP - no invite code required
+app.post('/auth/signup', (req, res) => {
+  const f = guard(req, res);
+  if (!f) return;
+
+  const em = String(req.body.email || '').trim().toLowerCase();
+  const pw = String(req.body.password || '');
+
+  if (!/^\S+@\S+\.\S+$/.test(em) || pw.length < 8)
+    return bad(f, res, 'Use a valid email and a password of 8 or more characters', 400);
+
+  if (Object.values(db.users).some(u => u.email === em))
+    return bad(f, res, 'That email is already registered', 409);
+
+  const id = crypto.randomUUID();
+  const salt = crypto.randomBytes(16).toString('hex');
   const rec = newKey();
-  db.users[id] = { email: em, salt, hash: pwHash(pw, salt).toString('hex'), rhash: pwHash(rec.replace(/-/g, ''), salt).toString('hex'), profile: {}, posts: [], audit: [], li: null, ...(oi ? { orgId: oi[0], role: oi[2].role } : newOrg(req.body.org)) };
-  if (oi) db.orgs[oi[0]].invites[oi[1]].used = em;
-  if (one && !same(inv, E.INVITE_CODE)) db.used[one] = em; start(res, id); res.json({ recovery: rec }); });
-app.post('/auth/login', (req, res) => { const f = guard(req, res); if (!f) return;
-  const em = String(req.body.email || '').trim().toLowerCase(), [id, u] = Object.entries(db.users).find(([, u]) => u.email === em) || [];
-  if (!u || !crypto.timingSafeEqual(pwHash(req.body.password, u.salt), Buffer.from(u.hash, 'hex'))) return bad(f, res, 'Wrong email or password');
-  f.n = 0; start(res, id); res.json({}); });
+
+  db.users[id] = {
+    email: em,
+    salt,
+    hash: pwHash(pw, salt).toString('hex'),
+    rhash: pwHash(rec.replace(/-/g, ''), salt).toString('hex'),
+    profile: {},
+    posts: [],
+    audit: [],
+    li: null,
+    ...newOrg(req.body.org)
+  };
+
+  f.n = 0;
+  start(res, id);
+  res.json({ recovery: rec });
+});
+
+// LOGIN
+app.post('/auth/login', (req, res) => {
+  const f = guard(req, res);
+  if (!f) return;
+
+  const em = String(req.body.email || '').trim().toLowerCase();
+  const [id, u] = Object.entries(db.users).find(([, u]) => u.email === em) || [];
+
+  if (!u || !crypto.timingSafeEqual(
+    pwHash(req.body.password, u.salt),
+    Buffer.from(u.hash, 'hex')
+  )) return bad(f, res, 'Wrong email or password');
+
+  f.n = 0;
+  start(res, id);
+  res.json({});
+});
 app.post('/auth/reset', (req, res) => { const f = guard(req, res); if (!f) return; // forgot password, using the recovery key shown at sign-up
   const em = String(req.body.email || '').trim().toLowerCase(), [id, u] = Object.entries(db.users).find(([, u]) => u.email === em) || [];
   const k = String(req.body.recovery || '').replace(/[\s-]/g, '').toUpperCase(), pw = String(req.body.password || '');
